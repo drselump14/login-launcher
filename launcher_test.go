@@ -347,3 +347,35 @@ func TestStrayAgents(t *testing.T) {
 		t.Fatalf("strays = %v, want %v", got, want)
 	}
 }
+
+func TestPlanLoginItems(t *testing.T) {
+	cfg := sample()
+	resolve := func(p string) (App, error) {
+		switch p {
+		case "/Applications/A.app":
+			return App{Name: "A", Bundle: "a", Path: p, Enabled: true}, nil
+		case "/Applications/New.app":
+			return App{Name: "New", Bundle: "new", Path: p, Enabled: true}, nil
+		}
+		return App{}, fmt.Errorf("nope")
+	}
+	items := []loginItem{
+		{Name: "A", Path: "/Applications/A.app"},
+		{Name: "New Thing", Path: "/Applications/New.app", Hidden: true},
+		{Name: "script", Path: "/Users/x/run.sh"},
+	}
+	plans := planLoginItems(cfg, items, 15, resolve)
+	if len(plans) != 3 {
+		t.Fatalf("got %d plans", len(plans))
+	}
+	if !plans[0].Managed || plans[0].App.Delay != 0 {
+		t.Errorf("A should be managed with its config delay: %+v", plans[0])
+	}
+	n := plans[1]
+	if n.Managed || n.Skip != "" || n.App.Name != "New Thing" || n.App.Delay != 15 || !n.App.Hide || n.App.Bundle != "new" {
+		t.Errorf("new item plan wrong: %+v", n)
+	}
+	if plans[2].Skip == "" {
+		t.Errorf("non-app should be skipped: %+v", plans[2])
+	}
+}

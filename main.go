@@ -6,6 +6,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 )
 
@@ -23,6 +24,10 @@ usage:
   login-launcher import-smp [settle apps…]
                                   copy apps from Startup Manager Pro; listed
                                   names get settle = true
+  login-launcher login-items [--move] [--delay N] [names…]
+                                  list macOS's own login items; --move adds
+                                  them (or the named ones) here and removes
+                                  them from System Settings > Login Items
   login-launcher path             print the config file path
 
 config: ` + "%s\nlog:    %s\n"
@@ -55,6 +60,8 @@ func main() {
 			names[strings.TrimSpace(a)] = true
 		}
 		err = cmdImportSMP(names)
+	case "login-items":
+		err = parseLoginItemsArgs(args)
 	case "path":
 		fmt.Println(configPath())
 	case "-h", "--help", "help":
@@ -67,4 +74,27 @@ func main() {
 		fmt.Fprintln(os.Stderr, "error:", err)
 		os.Exit(1)
 	}
+}
+
+func parseLoginItemsArgs(args []string) error {
+	move, delay, names := false, 10, map[string]bool{}
+	for i := 0; i < len(args); i++ {
+		switch a := args[i]; a {
+		case "--move", "-m":
+			move = true
+		case "--delay", "-d":
+			if i+1 >= len(args) {
+				return fmt.Errorf("%s needs a number of seconds", a)
+			}
+			i++
+			n, err := strconv.Atoi(args[i])
+			if err != nil || n < 0 {
+				return fmt.Errorf("bad delay %q", args[i])
+			}
+			delay = n
+		default:
+			names[strings.TrimSpace(a)] = true
+		}
+	}
+	return cmdLoginItems(move, delay, names)
 }

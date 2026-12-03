@@ -17,6 +17,10 @@ login-launcher run --dry-run    show what would start, in order
 login-launcher install          register the LaunchAgent (runs at each login)
 login-launcher uninstall        remove it
 login-launcher import-smp …     copy apps from Startup Manager Pro
+login-launcher login-items      check macOS's own login items
+login-launcher login-items --move [--delay N] [names…]
+                                move them here (removes them from System
+                                Settings > General > Login Items)
 ```
 
 Config: `~/.config/login-launcher/apps.toml`, plain TOML you can edit directly
