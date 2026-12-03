@@ -81,3 +81,8 @@ Each change is backed up (`apps.toml.bak-tune-*`) and logged. Try it with
 make test
 make install   # ~/.local/bin/login-launcher + ~/Applications/LoginLauncherProgress.app
 ```
+
+Installed through nix (`~/.nix-profile/bin/login-launcher`), `install` writes
+the profile link rather than the `/nix/store` path into the LaunchAgent, and the
+progress app is found in the package's `Applications/` when `[ui] app` doesn't
+exist.

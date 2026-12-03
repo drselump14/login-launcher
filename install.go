@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 )
 
 const label = "com.dr_selump14.login-launcher"
@@ -39,14 +40,44 @@ const plistTmpl = `<?xml version="1.0" encoding="UTF-8"?>
 </plist>
 `
 
+// stableExe is the path the LaunchAgent should run. A nix store path changes
+// with every upgrade and is garbage-collected later, so for a binary in
+// /nix/store it returns the first profile link that points at a login-launcher
+// (home-manager / nix profile, nix-darwin), falling back to the store path.
+func stableExe() (string, error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	real, err := filepath.EvalSymlinks(exe)
+	if err != nil {
+		real = exe
+	}
+	if !strings.HasPrefix(real, "/nix/store/") {
+		return real, nil
+	}
+	home, _ := os.UserHomeDir()
+	for _, dir := range []string{
+		filepath.Join(home, ".nix-profile", "bin"),
+		filepath.Join(home, ".local", "state", "nix", "profile", "bin"),
+		"/etc/profiles/per-user/" + os.Getenv("USER") + "/bin",
+		"/run/current-system/sw/bin",
+	} {
+		p := filepath.Join(dir, "login-launcher")
+		if _, err := os.Stat(p); err == nil {
+			return p, nil
+		}
+	}
+	return real, nil
+}
+
 // cmdInstall registers the LaunchAgent so "run" happens at every login.
 // It does not start the apps now.
 func cmdInstall() error {
-	exe, err := os.Executable()
+	exe, err := stableExe()
 	if err != nil {
 		return err
 	}
-	exe, _ = filepath.EvalSymlinks(exe)
 	content := fmt.Sprintf(plistTmpl, label, exe, logPath())
 	if err := os.WriteFile(agentPath(), []byte(content), 0o644); err != nil {
 		return err

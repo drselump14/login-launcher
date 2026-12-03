@@ -34,13 +34,32 @@ func defaultUI() UI {
 func openNativeProgress(ui UI) (*exec.Cmd, error) {
 	bin := filepath.Join(expandHome(ui.App), "Contents", "MacOS", "LoginLauncherProgress")
 	if _, err := os.Stat(bin); err != nil {
-		return nil, fmt.Errorf("native progress app not found at %s (run make install)", ui.App)
+		// A packaged install (nix) ships the app next to bin/.
+		alt := bundledProgressBin()
+		if _, err2 := os.Stat(alt); alt == "" || err2 != nil {
+			return nil, fmt.Errorf("native progress app not found at %s (run make install)", ui.App)
+		}
+		bin = alt
 	}
 	cmd := exec.Command(bin, "--state", statePath(), "--close-after", fmt.Sprint(ui.CloseAfter))
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
 	return cmd, nil
+}
+
+// bundledProgressBin is the progress app binary in <prefix>/Applications when
+// this executable is <prefix>/bin/login-launcher, or "" if it can't tell.
+func bundledProgressBin() string {
+	exe, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	if real, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = real
+	}
+	return filepath.Join(filepath.Dir(filepath.Dir(exe)), "Applications",
+		"LoginLauncherProgress.app", "Contents", "MacOS", "LoginLauncherProgress")
 }
 
 // progressWindowSize returns the watch view's size in cells for these apps:
