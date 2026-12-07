@@ -12,6 +12,9 @@ import (
 
 const label = "com.dr_selump14.login-launcher"
 
+// selfLabel is label under a name that strayAgents' local label doesn't shadow.
+const selfLabel = label
+
 func agentPath() string {
 	home, _ := os.UserHomeDir()
 	return filepath.Join(home, "Library", "LaunchAgents", label+".plist")
@@ -25,8 +28,10 @@ const plistTmpl = `<?xml version="1.0" encoding="UTF-8"?>
     <string>%s</string>
     <key>ProgramArguments</key>
     <array>
+        <string>/bin/sh</string>
+        <string>-c</string>
         <string>%s</string>
-        <string>run</string>
+        <string>%s</string>
     </array>
     <key>RunAtLoad</key>
     <true/>
@@ -39,6 +44,12 @@ const plistTmpl = `<?xml version="1.0" encoding="UTF-8"?>
 </dict>
 </plist>
 `
+
+// waitScript runs as /bin/sh -c with the launcher path as $0. At login the
+// LaunchAgent can start before an encrypted /nix volume is unlocked and
+// mounted; launchd then fails the spawn (EX_CONFIG) and never retries. /bin/sh
+// lives on the system volume, so it waits up to 5 minutes for the binary.
+const waitScript = `i=0; while [ ! -x "$0" ] &amp;&amp; [ $i -lt 300 ]; do sleep 1; i=$((i+1)); done; exec "$0" run`
 
 // stableExe is the path the LaunchAgent should run. A nix store path changes
 // with every upgrade and is garbage-collected later, so for a binary in
@@ -78,7 +89,7 @@ func cmdInstall() error {
 	if err != nil {
 		return err
 	}
-	content := fmt.Sprintf(plistTmpl, label, exe, logPath())
+	content := fmt.Sprintf(plistTmpl, label, waitScript, exe, logPath())
 	if err := os.WriteFile(agentPath(), []byte(content), 0o644); err != nil {
 		return err
 	}

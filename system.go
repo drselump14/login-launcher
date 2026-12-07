@@ -268,6 +268,11 @@ func strayAgents(dir, managed string) []string {
 		if err != nil {
 			continue
 		}
+		// Our own agent runs via /bin/sh, so it would match any managed agent
+		// that also starts /bin/sh. It is never a stray.
+		if label != selfLabel && strings.Contains(string(b), selfLabel) && plistString(f, "Label") == selfLabel {
+			continue
+		}
 		if !strings.Contains(string(b), label) && (prog == "" || !strings.Contains(string(b), prog)) {
 			continue
 		}

@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -377,5 +378,62 @@ func TestPlanLoginItems(t *testing.T) {
 	}
 	if plans[2].Skip == "" {
 		t.Errorf("non-app should be skipped: %+v", plans[2])
+	}
+}
+
+func TestInstallWaitsForBinary(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	os.MkdirAll(filepath.Join(home, "Library", "LaunchAgents"), 0o755)
+	if err := cmdInstall(); err != nil {
+		t.Fatal(err)
+	}
+	p := agentPath()
+	if err := exec.Command("/usr/bin/plutil", "-lint", p).Run(); err != nil {
+		t.Fatalf("plist invalid: %v", err)
+	}
+	exe, _ := stableExe()
+	want := []string{"/bin/sh", "-c", "", exe}
+	for i, w := range want {
+		got := plistString(p, "ProgramArguments."+strconv.Itoa(i))
+		if i == 2 {
+			if !strings.Contains(got, `exec "$0" run`) || !strings.Contains(got, "&&") {
+				t.Fatalf("script = %q", got)
+			}
+			continue
+		}
+		if got != w {
+			t.Fatalf("arg %d = %q, want %q", i, got, w)
+		}
+	}
+
+	// The script waits for $0 to appear, then execs it with "run".
+	bin := filepath.Join(home, "bin", "fake")
+	out := filepath.Join(home, "out")
+	script := plistString(p, "ProgramArguments.2")
+	cmd := exec.Command("/bin/sh", "-c", script, bin)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(1500 * time.Millisecond)
+	os.MkdirAll(filepath.Dir(bin), 0o755)
+	os.WriteFile(bin, []byte("#!/bin/sh\necho \"$@\" > "+out+"\n"), 0o755)
+	if err := cmd.Wait(); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(out); strings.TrimSpace(string(b)) != "run" {
+		t.Fatalf("binary got args %q", b)
+	}
+}
+
+func TestStrayAgentsSkipsSelf(t *testing.T) {
+	agents, la := t.TempDir(), t.TempDir()
+	managed := filepath.Join(agents, "x.plist")
+	writePlist(t, managed, "x", []string{"/bin/sh", "-c", "true"}, "")
+	writePlist(t, filepath.Join(la, label+".plist"), label, []string{"/bin/sh", "-c", "wait"}, "")
+	writePlist(t, filepath.Join(la, "dup.plist"), "dup", []string{"/bin/sh", "-c", "other"}, "")
+	got := strayAgents(la, managed)
+	if len(got) != 1 || filepath.Base(got[0]) != "dup.plist" {
+		t.Fatalf("strays = %v", got)
 	}
 }
