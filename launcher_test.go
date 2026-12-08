@@ -437,3 +437,46 @@ func TestStrayAgentsSkipsSelf(t *testing.T) {
 		t.Fatalf("strays = %v", got)
 	}
 }
+
+func TestCalmWindow(t *testing.T) {
+	t0 := time.Unix(0, 0)
+	at := func(s int) time.Time { return t0.Add(time.Duration(s) * time.Second) }
+
+	// Steady calm: calm once the span is covered.
+	w := calmWindow{threshold: 50, span: 10 * time.Second}
+	for _, s := range []int{0, 4, 8} {
+		if w.add(at(s), 70) {
+			t.Fatalf("calm too early at %ds", s)
+		}
+	}
+	if !w.add(at(12), 70) {
+		t.Fatal("not calm after 12s at 70%")
+	}
+
+	// One dip within the window doesn't reset when the average holds.
+	w = calmWindow{threshold: 50, span: 10 * time.Second}
+	w.add(at(0), 75)
+	w.add(at(4), 40)
+	w.add(at(8), 75)
+	if !w.add(at(12), 70) {
+		t.Fatal("dip should be averaged out")
+	}
+
+	// Latest sample below threshold holds it.
+	w = calmWindow{threshold: 50, span: 10 * time.Second}
+	w.add(at(0), 90)
+	w.add(at(4), 90)
+	w.add(at(8), 90)
+	if w.add(at(12), 40) {
+		t.Fatal("calm with latest sample below threshold")
+	}
+
+	// Average below threshold holds it.
+	w = calmWindow{threshold: 50, span: 10 * time.Second}
+	w.add(at(0), 20)
+	w.add(at(4), 30)
+	w.add(at(8), 55)
+	if w.add(at(12), 55) {
+		t.Fatal("calm with average below threshold")
+	}
+}

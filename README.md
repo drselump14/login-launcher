@@ -31,9 +31,12 @@ Log: `~/Library/Logs/login-launcher.log`.
 
 Each app has its own timer: it starts `delay` seconds after login. Apps with
 `settle = true` also wait (in the background, without holding up other apps)
-until CPU idle is at least `idle_percent` for `stable_for` seconds, counted from
-the earliest settle delay, or until `max_wait` seconds after login. Launches are
-spaced `gap` seconds apart; apps already running are skipped. CPU idle is
+until CPU idle averages at least `idle_percent` over `stable_for` seconds (and
+the latest sample is too), counted from the earliest settle delay, or until
+`max_wait` seconds after login. Once calm, waiting settle apps launch in order of delay,
+so marking non-urgent apps `settle` also keeps them from disturbing the calm
+check and queues them behind the urgent ones. Launches start `gap` seconds
+apart; apps already running are skipped. CPU idle is
 logged every 10 s, so the log shows when the Mac actually calms down.
 
 ## Entry kinds

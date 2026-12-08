@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 )
 
@@ -78,12 +79,21 @@ func launch(a App) error {
 	return exec.Command("/usr/bin/open", append(args, "-b", a.Bundle)...).Run()
 }
 
+// labelCache holds agent labels already read (plist path -> label), so each
+// managed plist is parsed once per run instead of on every check.
+var labelCache sync.Map
+
 func agentLabel(plist string) (string, error) {
+	if l, ok := labelCache.Load(plist); ok {
+		return l.(string), nil
+	}
 	out, err := exec.Command("/usr/libexec/PlistBuddy", "-c", "Print :Label", expandHome(plist)).Output()
 	if err != nil {
 		return "", fmt.Errorf("no Label in %s", plist)
 	}
-	return strings.TrimSpace(string(out)), nil
+	l := strings.TrimSpace(string(out))
+	labelCache.Store(plist, l)
+	return l, nil
 }
 
 func guiDomain() string { return fmt.Sprintf("gui/%d", os.Getuid()) }

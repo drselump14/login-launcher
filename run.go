@@ -37,14 +37,48 @@ func (r *runner) sleepUntil(t time.Time) {
 	}
 }
 
+// calmWindow decides when the system is calm: over the last stable_for seconds
+// the average CPU idle is at least idle_percent, and so is the latest sample.
+// Averaging means one short dip (e.g. an app launching) doesn't restart the
+// wait, while a dip at the very end still holds it.
+type calmWindow struct {
+	threshold int
+	span      time.Duration
+	first     time.Time // first sample counted
+	samples   []idleSample
+}
+
+type idleSample struct {
+	at   time.Time
+	idle int
+}
+
+func (w *calmWindow) add(at time.Time, idle int) bool {
+	if w.first.IsZero() {
+		w.first = at
+	}
+	w.samples = append(w.samples, idleSample{at, idle})
+	for len(w.samples) > 1 && at.Sub(w.samples[0].at) > w.span {
+		w.samples = w.samples[1:]
+	}
+	if at.Sub(w.first) < w.span || idle < w.threshold {
+		return false
+	}
+	sum := 0
+	for _, s := range w.samples {
+		sum += s.idle
+	}
+	return sum >= w.threshold*len(w.samples)
+}
+
 // monitorCalm samples CPU idle from login on. Every 10s it logs a sample (for
-// tuning delays later). Calm counts only from checkFrom on: idle must stay at
-// or above idle_percent for stable_for seconds. Closes calmCh when calm or
-// when max_wait is reached.
+// tuning delays later). Calm counts only from checkFrom on (see calmWindow).
+// Closes calmCh when calm or when max_wait is reached.
 func (r *runner) monitorCalm(checkFrom time.Time) {
 	s := r.cfg.Settle
 	deadline := r.start.Add(time.Duration(s.MaxWait) * time.Second)
-	var calmSince, lastLog time.Time
+	win := calmWindow{threshold: s.IdlePercent, span: time.Duration(s.StableFor) * time.Second}
+	var lastLog time.Time
 	for time.Now().Before(deadline) {
 		idle, err := cpuIdle()
 		if err != nil {
@@ -56,18 +90,11 @@ func (r *runner) monitorCalm(checkFrom time.Time) {
 			r.log.Printf("+%s cpu idle %d%%", r.since(), idle)
 			lastLog = time.Now()
 		}
-		if time.Now().After(checkFrom) && idle >= s.IdlePercent {
-			if calmSince.IsZero() {
-				calmSince = time.Now()
-			}
-			if time.Since(calmSince) >= time.Duration(s.StableFor)*time.Second {
-				r.log.Printf("+%s system calm (idle %d%%)", r.since(), idle)
-				r.st.idle(idle, true)
-				close(r.calmCh)
-				return
-			}
-		} else {
-			calmSince = time.Time{}
+		if now := time.Now(); now.After(checkFrom) && win.add(now, idle) {
+			r.log.Printf("+%s system calm (idle %d%%)", r.since(), idle)
+			r.st.idle(idle, true)
+			close(r.calmCh)
+			return
 		}
 		time.Sleep(time.Duration(s.Poll) * time.Second)
 	}
@@ -107,14 +134,22 @@ func cmdRun(dry bool) error {
 		st: newStateWriter(cfg, order, start, dry), calmCh: make(chan struct{})}
 	r.log.Printf("start: %d apps (dry=%v)", len(order), dry)
 
-	r.quarantineStrays(order)
-
 	if dry {
+		r.quarantineStrays(order)
 		for _, a := range order {
 			r.log.Printf("would open %-24s delay=%ds settle=%v network=%v hide=%v %s=%s", a.Name, a.Delay, a.Settle, a.Network, a.Hide, a.kind(), a.key())
 		}
 		return nil
 	}
+
+	// Stray plists only matter at the next login, and checking them spawns
+	// several plutil processes per agent, which takes seconds right after
+	// boot. Do it in the background so the first launches aren't held up.
+	go func() {
+		t := time.Now()
+		r.quarantineStrays(order)
+		r.log.Printf("+%s stray check took %s", r.since(), time.Since(t).Truncate(10*time.Millisecond))
+	}()
 
 	r.doneCh = make(chan struct{})
 	if cfg.UI.ProgressWindow {
@@ -187,6 +222,9 @@ func cmdRun(dry bool) error {
 			r.st.app(i, stRunning, "")
 			continue
 		}
+		// cfg.Gap counts from the start of a launch, so a slow "open" doesn't
+		// stretch the spacing.
+		r.last = time.Now()
 		if err := launch(a); err != nil {
 			r.log.Printf("+%s FAILED %s: %v", r.since(), a.Name, err)
 			r.st.app(i, stFailed, err.Error())
@@ -200,7 +238,6 @@ func cmdRun(dry bool) error {
 				go func(a App) { defer hides.Done(); r.hideLater(a, 3*time.Second, 8*time.Second) }(a)
 			}
 		}
-		r.last = time.Now()
 	}
 	hides.Wait()
 	// Final pass: also catches hide apps that something else started.

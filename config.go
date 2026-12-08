@@ -66,7 +66,7 @@ type Config struct {
 func defaultConfig() Config {
 	return Config{
 		Gap:    2,
-		Settle: Settle{IdlePercent: 50, StableFor: 15, MaxWait: 300, Poll: 3},
+		Settle: Settle{IdlePercent: 50, StableFor: 10, MaxWait: 300, Poll: 3},
 		UI:     defaultUI(),
 		Tune:   defaultTune(),
 	}
